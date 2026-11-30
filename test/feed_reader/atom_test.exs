@@ -114,13 +114,14 @@ defmodule FeedReader.AtomTest do
     assert {icon.url, icon.role, logo.url, logo.role} == {"/icon.png", :icon, "/logo.png", :logo}
   end
 
-  test "normalizes Atom image and audio enclosures with external image content in encounter order" do
+  test "normalizes Atom image, audio and video enclosures with supported external content" do
     xml = """
     <a:feed xmlns:a="http://www.w3.org/2005/Atom" xmlns:x="urn:foreign">
       <a:title>News</a:title><a:link rel="alternate" href="https://example.com/news/"/>
       <a:entry><a:title>Story</a:title><a:id>story</a:id>
         <a:link rel="enclosure" href=" /cover.jpg " type="IMAGE/JPEG; charset=binary"/>
         <a:link rel="enclosure" href="/episode.mp3" type="Audio/MPEG; codecs=mp3"/>
+        <a:link rel="enclosure" href="/clip.mp4" type="video/mp4; codecs=avc1"/>
         <a:link rel="alternate" href="/ordinary.png" type="image/png"/>
         <a:link rel="enclosure" href="/untyped.jpg"/>
         <a:content src="/body.webp" type="image/WEBP; profile=one"/>
@@ -128,6 +129,10 @@ defmodule FeedReader.AtomTest do
         <a:link rel="enclosure" href="/binary" type="application/octet-stream"/>
         <a:content src="/page.html" type="text/html"/>
         <a:content src="/audio-content.mp3" type="audio/mpeg"/>
+        <a:content src="/video-content.mp4" type="VIDEO/MP4; codecs=avc1"/>
+        <a:content src="/untyped-video.mp4"/>
+        <a:content src="/bad-video" type="video/"/>
+        <a:content type="video/webm">inline video content</a:content>
         <a:content src="  " type="image/png"/>
         <a:content type="image/png">inline content</a:content>
         <x:link rel="enclosure" href="/foreign.jpg" type="image/jpeg"/>
@@ -140,8 +145,10 @@ defmodule FeedReader.AtomTest do
     expected = [
       {"https://example.com/cover.jpg", :image, :enclosure, "image/jpeg"},
       {"https://example.com/episode.mp3", :audio, :enclosure, "audio/mpeg"},
+      {"https://example.com/clip.mp4", :video, :enclosure, "video/mp4"},
       {"https://example.com/body.webp", :image, :content, "image/webp"},
-      {"//cdn.example/attached.png", :image, :enclosure, "image/png"}
+      {"//cdn.example/attached.png", :image, :enclosure, "image/png"},
+      {"https://example.com/video-content.mp4", :video, :content, "video/mp4"}
     ]
 
     assert Enum.map(item.media, &{&1.url, &1.kind, &1.role, &1.mime_type}) == expected
@@ -173,6 +180,9 @@ defmodule FeedReader.AtomTest do
           </m:content>
         </m:group>
         <m:content url="/video.mp4" medium="video"><m:thumbnail url="/video-thumb.jpg"/></m:content>
+        <m:content url="/typed.mp4" type="video/mp4"/>
+        <m:content url="/binary" medium="video" type="application/octet-stream"/>
+        <m:content url="/conflict" medium="video" type="image/jpeg"/>
         <content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><m:thumbnail url="/xhtml.jpg"/></div></content>
         <summary><m:thumbnail url="/summary.jpg"/></summary>
         <x:content url="/foreign.jpg" type="image/png"/>
@@ -195,7 +205,11 @@ defmodule FeedReader.AtomTest do
                {"https://example.com/group-thumb.jpg", :image, :thumbnail, nil, nil, nil},
                {"https://example.com/group-content.jpg", :image, :content, "image/png", nil, nil},
                {"https://example.com/group-nested.jpg", :image, :thumbnail, nil, nil, nil},
-               {"https://example.com/video-thumb.jpg", :image, :thumbnail, nil, nil, nil}
+               {"https://example.com/video.mp4", :video, :content, nil, nil, nil},
+               {"https://example.com/video-thumb.jpg", :image, :thumbnail, nil, nil, nil},
+               {"https://example.com/typed.mp4", :video, :content, "video/mp4", nil, nil},
+               {"https://example.com/binary", :video, :content, "application/octet-stream", nil,
+                nil}
              ]
 
     path = write_temp(xml)
@@ -474,6 +488,106 @@ defmodule FeedReader.AtomTest do
 
     assert_receive {:feed, %Feed{type: :atom, title: nil}}
     assert_receive {:item, %Item{title: "Orphan"}}
+  end
+
+  test "normalizes media from a standalone Atom entry only with explicit format selection" do
+    xml = """
+    <entry xmlns="http://www.w3.org/2005/Atom" xmlns:m="http://search.yahoo.com/mrss/">
+      <title>Standalone</title>
+      <link rel="enclosure" href="/enclosure.mp4" type="video/mp4"/>
+      <content src="/content.webm" type="video/webm"/>
+      <m:content url="/media.mp4" medium="video"/>
+    </entry>
+    """
+
+    assert FeedReader.detect_format(xml) == :unknown
+
+    assert {:ok, %{feed: %Feed{type: :atom}, items: [%Item{media: media}]}} =
+             FeedReader.parse_binary(xml, format: :atom)
+
+    assert Enum.map(media, &{&1.url, &1.kind, &1.role, &1.mime_type}) == [
+             {"/enclosure.mp4", :video, :enclosure, "video/mp4"},
+             {"/content.webm", :video, :content, "video/webm"},
+             {"/media.mp4", :video, :content, nil}
+           ]
+  end
+
+  test "normalizes direct YouTube IDs and only self-identifying legacy Flash URLs" do
+    xml =
+      ~s|<feed xmlns="http://www.w3.org/2005/Atom" xmlns:y="http://www.youtube.com/xml/schemas/2015" xmlns:m="http://search.yahoo.com/mrss/"><entry><link rel="alternate" href="https://youtube.com/watch?v=xxxxxxxxxxx"/><link rel="alternate" href="https://youtube.com/watch?v=abcdefghijk"/><y:videoId>abcdefghijk</y:videoId><y:videoId>dQw4w9WgXcQ</y:videoId><y:videoId>short</y:videoId><m:content url="https://youtube.com/v/0123456789A" medium="video" type="application/x-shockwave-flash"/><m:content url="https://notyoutube.com/v/0123456789A" medium="video" type="application/x-shockwave-flash"/><m:content medium="video" type="application/x-shockwave-flash"/></entry></feed>|
+
+    assert {:ok, %{items: [%Item{media: media}]}} = FeedReader.parse_binary(xml)
+
+    assert Enum.map(media, &{&1.url, &1.kind, &1.role, &1.mime_type}) == [
+             {"https://youtube.com/watch?v=abcdefghijk", :video, :content, nil},
+             {"https://www.youtube.com/watch?v=dQw4w9WgXcQ", :video, :content, nil},
+             {"https://www.youtube.com/watch?v=0123456789A", :video, :content, nil}
+           ]
+  end
+
+  test "extracts Atom HTML and namespace-aware XHTML iframes but ignores plain and escaped text" do
+    summary =
+      "<p>Summary</p><iframe src=\"https://youtube.com/embed/dQw4w9WgXcQ\" title=\"HTML\" width=\"640\" height=\"360\"></iframe>"
+
+    content = "<iframe src=\"https://vimeo.com/123456\" title=\"Content\"></iframe>"
+
+    summary_xhtml =
+      "<h:div><h:iframe src=\"https://youtube.com/embed/0123456789A\" title=\"XHTML summary\" width=\"220\"></h:iframe><h:p><iframe src=\"https://vimeo.com/999999\"></iframe></h:p></h:div>"
+
+    content_xhtml =
+      "<h:div><h:iframe height=\"110\" src=\"https://player.vimeo.com/video/654321\" title=\"XHTML content\"></h:iframe></h:div>"
+
+    xml =
+      ~s|<feed xmlns="http://www.w3.org/2005/Atom" xmlns:h="http://www.w3.org/1999/xhtml"><entry><summary type="html">&lt;p&gt;Summary&lt;/p&gt;&lt;iframe src="https://youtube.com/embed/dQw4w9WgXcQ" title="HTML" width="640" height="360"&gt;&lt;/iframe&gt;</summary><content type="html">&lt;iframe src="https://vimeo.com/123456" title="Content"&gt;&lt;/iframe&gt;</content></entry><entry><content type="text">&lt;iframe src="https://vimeo.com/222222"&gt;&lt;/iframe&gt;</content></entry><entry><summary type="xhtml"><h:div><h:iframe src="https://youtube.com/embed/0123456789A" title="XHTML summary" width="220"/><h:p>&lt;iframe src="https://vimeo.com/999999"&gt;&lt;/iframe&gt;</h:p></h:div></summary><content type="xhtml"><h:div><h:iframe src="https://player.vimeo.com/video/654321" title="XHTML content" height="110"/></h:div></content></entry></feed>|
+
+    assert {:ok, %{items: [html_item, plain_item, xhtml_item]}} = FeedReader.parse_binary(xml)
+    assert html_item.content_summary == summary and html_item.content_full == content
+
+    assert [
+             %Media{
+               url: "https://youtube.com/embed/dQw4w9WgXcQ",
+               title: "HTML",
+               width: 640,
+               height: 360
+             },
+             %Media{url: "https://vimeo.com/123456", title: "Content"}
+           ] = html_item.media
+
+    assert plain_item.media == []
+
+    assert [
+             %Media{
+               url: "https://youtube.com/embed/0123456789A",
+               title: "XHTML summary",
+               width: 220
+             },
+             %Media{
+               url: "https://player.vimeo.com/video/654321",
+               title: "XHTML content",
+               height: 110
+             }
+           ] = xhtml_item.media
+
+    assert xhtml_item.content_summary == summary_xhtml
+    assert xhtml_item.content_full == content_xhtml
+
+    assert {:ok, %{items: [html_item, plain_item, xhtml_item]}} =
+             FeedReader.parse_binary(xml, extract_iframes: false)
+
+    assert Enum.all?([html_item, plain_item, xhtml_item], &(&1.media == []))
+  end
+
+  test "extracts XHTML video sources with inherited metadata and filters audio sources" do
+    xml =
+      ~s|<feed xmlns="http://www.w3.org/2005/Atom" xmlns:h="http://www.w3.org/1999/xhtml"><entry><content type="xhtml"><h:div><h:video src="https://cdn.example/movie.mp4" title="XHTML video" width="640" height="360"><h:source src="https://cdn.example/movie.webm" type="video/webm"/><h:source src="https://cdn.example/audio.mp3" type="audio/mpeg"/><h:source src="https://cdn.example/no-type.mp4"/></h:video></h:div></content></entry></feed>|
+
+    assert {:ok, %{items: [%Item{media: media}]}} = FeedReader.parse_binary(xml)
+
+    assert Enum.map(media, &{&1.url, &1.mime_type, &1.title, &1.width, &1.height}) == [
+             {"https://cdn.example/movie.mp4", nil, "XHTML video", 640, 360},
+             {"https://cdn.example/movie.webm", "video/webm", "XHTML video", 640, 360},
+             {"https://cdn.example/no-type.mp4", nil, "XHTML video", 640, 360}
+           ]
   end
 
   test "ignores feed elements outside the document root" do

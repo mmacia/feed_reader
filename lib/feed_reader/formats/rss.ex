@@ -126,7 +126,7 @@ defmodule FeedReader.Formats.RSS do
       item,
       candidate_sequence,
       opts,
-      &normalize_item_media(&1, feed)
+      &normalize_item_media(&1, feed, opts)
     )
   end
 
@@ -147,12 +147,16 @@ defmodule FeedReader.Formats.RSS do
 
   defp normalize_item_media(
          %Media.Candidate{name: {@media_rss_namespace, name}} = candidate,
-         feed
+         feed,
+         _opts
        )
-       when name in ["content", "thumbnail"],
+       when name in ["content", "thumbnail", "player"],
        do: Media.Normalizer.normalize_media_rss_candidate(candidate, feed)
 
-  defp normalize_item_media(candidate, feed), do: normalize_enclosure(candidate, feed)
+  defp normalize_item_media(candidate, feed, opts),
+    do:
+      normalize_enclosure(candidate, feed) ||
+        Media.Normalizer.normalize_html_candidate(candidate, feed, opts)
 
   defp normalize_channel_image(
          %Media.Candidate{name: {namespace, "image"}, children: children},

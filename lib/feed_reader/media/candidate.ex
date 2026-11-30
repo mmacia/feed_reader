@@ -4,16 +4,19 @@ defmodule FeedReader.Media.Candidate do
   alias FeedReader.XML.{ChildAccumulator, Name}
 
   @media_rss_namespace "http://search.yahoo.com/mrss/"
+  @youtube_namespace "http://www.youtube.com/xml/schemas/2015"
+  @youtube_id ~r/\A[A-Za-z0-9_-]{11}\z/
 
   @type t :: %__MODULE__{
           name: Name.expanded_name(),
           attributes: %{optional(Name.expanded_name()) => String.t()},
           children: map(),
           text: String.t(),
+          identity: {:youtube, String.t()} | nil,
           title: String.t() | nil
         }
 
-  defstruct [:name, attributes: %{}, children: %{}, text: "", title: nil]
+  defstruct [:name, attributes: %{}, children: %{}, text: "", identity: nil, title: nil]
 
   @doc "Finalizes a candidate while preserving names resolved in their own scopes."
   @spec finalize(Name.expanded_name(), map(), ChildAccumulator.t(), String.t()) :: t()
@@ -25,9 +28,17 @@ defmodule FeedReader.Media.Candidate do
       attributes: attributes,
       children: children,
       text: text,
+      identity: youtube_identity(name, text),
       title: direct_media_title(name, children)
     }
   end
+
+  defp youtube_identity({@youtube_namespace, "videoId"}, text) do
+    id = String.trim(text)
+    if Regex.match?(@youtube_id, id), do: {:youtube, id}
+  end
+
+  defp youtube_identity(_name, _text), do: nil
 
   defp direct_media_title({@media_rss_namespace, local_name}, children)
        when local_name in ["content", "thumbnail"] do

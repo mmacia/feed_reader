@@ -238,6 +238,9 @@ defmodule FeedReader.RDFTest do
           </m:content>
         </m:group>
         <m:content url="/video.mp4" medium="video"><m:thumbnail url="/video-thumb.jpg"/></m:content>
+        <m:content url="/typed.mp4" type="video/mp4"/>
+        <m:content url="/binary" medium="video" type="application/octet-stream"/>
+        <m:content url="/conflict" medium="video" type="image/jpeg"/>
         <description><m:thumbnail url="/ignored.jpg"/></description>
         <x:content url="/foreign.jpg" type="image/png"/>
       </item>
@@ -257,7 +260,11 @@ defmodule FeedReader.RDFTest do
                {"https://example.com/group-thumb.jpg", :image, :thumbnail, nil, nil, nil},
                {"https://example.com/group-content.jpg", :image, :content, "image/png", nil, nil},
                {"https://example.com/group-nested.jpg", :image, :thumbnail, nil, nil, nil},
-               {"https://example.com/video-thumb.jpg", :image, :thumbnail, nil, nil, nil}
+               {"https://example.com/video.mp4", :video, :content, nil, nil, nil},
+               {"https://example.com/video-thumb.jpg", :image, :thumbnail, nil, nil, nil},
+               {"https://example.com/typed.mp4", :video, :content, "video/mp4", nil, nil},
+               {"https://example.com/binary", :video, :content, "application/octet-stream", nil,
+                nil}
              ]
 
     path = write_temp(xml)

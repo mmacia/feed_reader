@@ -61,7 +61,7 @@ for consumption and cleanup patterns.
 | `language` | Language detected from a bounded sample of item text. |
 | `published_at` | Parsed UTC `DateTime` when available. |
 | `canonical_url` | Item URL; root-relative URLs are resolved against feed URLs. |
-| `media` | Ordered resources: RSS image/audio enclosures, Atom image/audio enclosure links and external image content, plus Media RSS image/audio content and image-only thumbnails in RSS, Atom, and RDF items. Other enclosure types, ordinary links, and media-like markup outside supported locations are omitted. |
+| `media` | Ordered image, audio, and video resources from supported item enclosures, Atom content, Media RSS, and eligible HTML fields. Unsupported declarations and unrecognized players are omitted. |
 | `author` | Normalized author name when available. |
 | `extensions` | Extension metadata keyed by namespace URI when retained by the format handler. |
 
@@ -74,35 +74,82 @@ leave an unparseable date as `nil`.
 
 Each `media` entry is a `%FeedReader.Media{}` with `url`, `kind`, `role`,
 `mime_type`, `title`, `width`, and `height`. RSS enclosures and Atom enclosure
-links support image and audio MIME types; Atom external entry content remains
-image-only. Media RSS content may be image or audio; its kind must be
-unambiguous from `medium` and/or `type`. Media RSS thumbnails remain images.
-Resources without a usable URL are omitted. Image and audio MIME types are
-normalized to lowercase without parameters; invalid optional dimensions and
-metadata are `nil`.
+links support image, audio, and video MIME types; Atom external entry content
+supports image and video. Media RSS content may be image, audio, or video; its
+kind must be unambiguous from `medium` and/or `type`. Video content accepts
+`medium="video"` without a type, a matching `video/*` type, or `video/*` without
+a medium. The observed video-medium plus `application/octet-stream` exception
+retains that MIME type. Conflicting declarations and blank URLs are omitted;
+thumbnails remain images. MIME types are normalized to lowercase without
+parameters; invalid optional dimensions and metadata are `nil`.
+
+Recognized Media RSS player URLs and HTML iframe players use `role: :content`
+with `mime_type: nil`. HTML5 `<video>` and nested `<source>` URLs also use
+`:content`; a valid explicit `video/*` type is retained, while explicit
+audio/image source types are skipped. Extensions are never used to guess MIME
+types. Recognized player URLs are offline provider identification, not proof that
+the URL is playable, safe, or a downloadable file. Supported providers are
+YouTube/`youtube-nocookie`, Vimeo, Dailymotion, VideoPress, Wistia, Loom, Tella,
+TED, TikTok, PeerTube's video-embed path, and one Embedly layer whose decoded
+target is a recognized video player. PeerTube recognition is only a path
+heuristic; arbitrary instances cannot be verified without a network request.
+Arbitrary iframes and generic/audio players are not accepted.
+
+The RSS/RDF description and `content:encoded` fields and Atom HTML/XHTML
+summary/content fields are inspected without changing their stored content.
+Plain-text Atom content is not interpreted as HTML. HTML fragments may contain
+multiple top-level siblings; inert script/style text is ignored. Lazy iframe
+`data-src`/`data-lazy-src` values are used only when `src` is absent, blank, `#`,
+`about:blank`, or a `data:image/` placeholder. Otherwise the original `src` is
+kept, even if it is unsupported. HTML extraction is enabled by default and can
+be disabled with `extract_iframes: false`; the setting also suppresses Atom
+XHTML iframe media. See the
+[resource limits guide](resource-limits.md#html-iframe-extraction) for its memory
+tradeoff. Raw HTML continues to count toward input and event limits.
+
 URLs are trimmed. Single-slash root-relative URLs resolve against the feed's HTML
 URL, then source URL; other relative and scheme-relative references remain as-is.
-Entries preserve encounter order, including interleaved enclosure/content/
-thumbnail types and a content element before its nested thumbnail.
+URLs are not fetched, validated, or trusted. Media is collected only from the
+documented feed/item locations, not unrelated extension markup. Image/audio
+entries preserve source order. Video is item-level only; feed-level media is
+unchanged. Video representations are deduplicated per item: YouTube URL variants
+match by validated video ID (ignoring player parameters), Vimeo by video ID, and
+direct files or other players by normalized URL. A YouTube video URL with `list`
+remains the video; playlist-only URLs, including `embed/videoseries`, have a
+separate identity keyed by `list`. Playlist contents are never fetched or
+enumerated.
+
+For duplicate video representations, structured sources beat HTML; the enclosure
+role beats another representation of the same direct file. Vimeo privacy-parameter
+URLs beat non-private duplicates and remain intact. Metadata prefers the selected
+representation, then fills missing title/dimensions from duplicates in encounter
+order. The chosen representation remains at the duplicate group's first position.
+No provider ranking is applied; clients can choose among the available distinct
+videos.
 
 | Role | Sources |
 | --- | --- |
-| `:content` | Image- or audio-identified Media RSS content; Atom external entry content with an image MIME type. |
+| `:content` | Image-, audio-, or video-identified Media RSS content; Atom external image/video content; iframe and HTML5 video sources in RSS/RDF and Atom HTML/XHTML item content. |
 | `:thumbnail` | Image-only Media RSS thumbnail elements, including grouped and content-nested thumbnails. |
-| `:enclosure` | RSS image/audio enclosures and Atom entry links with `rel="enclosure"` and an image/audio MIME type. |
+| `:enclosure` | RSS image/audio/video enclosures and Atom entry links with `rel="enclosure"` and an image/audio/video MIME type. |
 | `:icon`, `:logo` | Atom feed icon/logo; RSS channel image and direct RDF channel image reference are `:logo`. |
 
-Media RSS content accepts `medium="image"` or `medium="audio"` with no type or
-the matching MIME type, or an image/audio MIME type with no medium. When both
-are present they must agree. Missing or unsupported declarations, including
-`application/octet-stream`, are omitted rather than guessed. Thumbnails follow
+Media RSS content accepts `medium="image"`, `"audio"`, or `"video"` with no
+type or the matching MIME type, or a supported MIME type with no medium. Video
+content can also be inferred from supported player URLs when no type or medium
+is declared. When both `medium` and `type` are present, they must agree. Missing
+or unsupported declarations are omitted rather than guessed. Thumbnails follow
 their element semantics; their MIME type is retained only when it identifies an
-image. Media is collected only from the documented direct feed/item locations,
-not scraped from HTML or unrelated extension markup.
+image. Feed-level media is unchanged.
 
 Standard RSS and Atom enclosures require a MIME type whose top-level type is
-`image` or `audio`; other types, including `application/octet-stream`, are
-omitted. Atom external `<content src>` remains image-only.
+`image`, `audio`, or `video`; other types, including `application/octet-stream`,
+are omitted. Atom external `<content src>` supports image and typed video
+content; external audio content is not broadened.
+
+RSS and RDF item `description` and `content:encoded` fields, and Atom HTML
+`content`/`summary` fields, are parsed for iframe and HTML5 video sources. Atom
+XHTML iframe and video elements are also normalized.
 
 ## Common errors and limit behavior
 

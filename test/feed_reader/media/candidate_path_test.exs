@@ -58,6 +58,22 @@ defmodule FeedReader.Media.CandidatePathTest do
            ])
   end
 
+  test "accepts direct item candidates under an explicitly selected standalone Atom entry" do
+    for local_name <- ["link", "content"] do
+      assert eligible?(:atom, [
+               {"a:entry", [{"xmlns:a", @atom}]},
+               {"a:#{local_name}", []}
+             ])
+    end
+
+    for local_name <- ["content", "thumbnail"] do
+      assert eligible?(:atom, [
+               {"entry", [{"xmlns", @atom}, {"xmlns:m", @media_rss}]},
+               {"m:#{local_name}", []}
+             ])
+    end
+  end
+
   test "accepts RDF channel images with scoped core names and legacy roots" do
     assert eligible?(:rdf, [
              {"r:RDF", [{"xmlns:r", @rdf}, {"xmlns:s", @rss}]},

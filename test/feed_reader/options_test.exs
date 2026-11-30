@@ -30,6 +30,18 @@ defmodule FeedReader.OptionsTest do
     assert length(items) == 2
   end
 
+  test "iframe extraction can be disabled globally and overridden per call" do
+    xml =
+      ~s(<rss version="2.0"><channel><item><description><![CDATA[<iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ"></iframe>]]></description></item></channel></rss>)
+
+    Application.put_env(:feed_reader, :options, extract_iframes: false)
+
+    assert {:ok, %{items: [%{media: []}]}} = FeedReader.parse_binary(xml)
+
+    assert {:ok, %{items: [%{media: [%{url: "https://www.youtube.com/embed/dQw4w9WgXcQ"}]}]}} =
+             FeedReader.parse_binary(xml, extract_iframes: true)
+  end
+
   test "queue limits inherit the effective item limit and accept zero" do
     assert FeedReader.Options.queue_limit([]) == 4_194_304
     assert FeedReader.Options.queue_limit(max_item_bytes: 128) == 128

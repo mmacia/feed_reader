@@ -51,22 +51,28 @@ result.feed.title
 result.fetch.etag
 ```
 
-Built-in RSS, Atom, and RDF formats detect and normalize supported image media
-in feeds and items, plus audio resources from RSS enclosures and Atom entry
-enclosure links. Read feed-level resources from `result.feed.media` and item
-resources from each `item.media` list:
+Built-in RSS, Atom, and RDF formats normalize images, audio, and video into media
+lists. Read feed-level resources from `result.feed.media` and item resources from
+each `item.media` list:
 
 ```elixir
 result.feed.media
 Enum.flat_map(result.items, & &1.media)
 ```
 
-Supported sources include RSS channel images, Atom feed icons and logos, RDF
-channel image references, image and audio enclosures, Atom external image
-content, image and audio Media RSS content, and image-only Media RSS thumbnails.
-Unsupported enclosure types are omitted. Results preserve source order; URLs are
-not fetched or validated. See [Results and normalized data](guides/results.md)
-for supported locations and normalization details.
+Image/audio sources include RSS channel images, Atom feed icons/logos, RDF
+channel image references, typed image/audio enclosures, Atom external image
+content, Media RSS image/audio content, and image-only Media RSS thumbnails.
+
+Video sources include typed enclosures, Atom external video content, Media RSS,
+validated YouTube Atom IDs, recognized player iframes, and HTML5 video sources.
+HTML-fragment extraction is enabled by default; set `extract_iframes: false` to
+skip it. Duplicate video representations are deduplicated per item, retaining
+their first source position; no provider ranking is applied. Player URLs identify
+pages, not necessarily downloadable files. Duplicate videos are accounted after
+deduplication, while their raw HTML still counts toward item and event limits.
+FeedReader does not fetch or validate media URLs; all result URLs remain
+untrusted. See [Results and normalized data](guides/results.md) for details.
 
 ## Application configuration
 

@@ -9,6 +9,10 @@ defmodule FeedReader.Formats.Atom.Handler do
   alias FeedReader.XML.{Name, NamespaceScope}
   alias FeedReader.XMLResourceLimits
 
+  @atom_namespace "http://www.w3.org/2005/Atom"
+  @youtube_namespace "http://www.youtube.com/xml/schemas/2015"
+  @xhtml_namespace "http://www.w3.org/1999/xhtml"
+
   @impl true
   def handle_event(_event, _data, %{error: reason} = state) when not is_nil(reason),
     do: {:stop, state}
@@ -228,18 +232,46 @@ defmodule FeedReader.Formats.Atom.Handler do
   defp cache_normalized_feed(state), do: state
 
   defp candidate_scope(path, state) do
-    if Media.CandidatePath.eligible?(:atom, path) do
-      case {length(path), state.normalized_feed} do
-        {2, nil} -> :feed
-        {2, _normalized_feed} -> nil
-        {_entry_path, _normalized_feed} -> :item
-      end
+    eligible? =
+      Media.CandidatePath.eligible?(:atom, path) or xhtml_iframe_context?(path, state.frames)
+
+    if eligible?, do: item_candidate_scope(path, state)
+  end
+
+  defp item_candidate_scope(path, state) do
+    case {length(path), state.normalized_feed} do
+      {2, nil} -> :feed
+      {2, _normalized_feed} -> standalone_entry_scope(path)
+      {_entry_path, _normalized_feed} -> :item
     end
+  end
+
+  defp standalone_entry_scope(path), do: if(standalone_entry_path?(path), do: :item)
+
+  defp standalone_entry_path?([{name, namespace_scope}, _candidate]) do
+    Name.core_name?(name, namespace_scope, :atom, "entry")
+  end
+
+  defp xhtml_iframe_context?(path, frames) do
+    {name, namespace_scope} = List.last(path)
+
+    Name.element(name, namespace_scope) in [
+      {@xhtml_namespace, "iframe"},
+      {@xhtml_namespace, "video"}
+    ] and
+      Enum.any?(frames, &(&1.owner == :entry)) and
+      Enum.any?(frames, fn frame ->
+        frame.attrs["type"] == "xhtml" and
+          Enum.any?(
+            ["content", "summary"],
+            &Name.core_name?(frame.name, frame.namespace_scope, :atom, &1)
+          )
+      end)
   end
 
   defp finalize_candidate(frame) do
     {children, text} =
-      if media_rss_candidate?(frame),
+      if media_rss_candidate?(frame) or xhtml_video_candidate?(frame),
         do: {frame.children, ""},
         else: {ChildAccumulator.new(), atom_text(frame)}
 
@@ -256,20 +288,39 @@ defmodule FeedReader.Formats.Atom.Handler do
     namespace == "http://search.yahoo.com/mrss/" and local_name in ["content", "thumbnail"]
   end
 
+  defp xhtml_video_candidate?(frame),
+    do: Name.element(frame.name, frame.namespace_scope) == {@xhtml_namespace, "video"}
+
   defp atom_text(frame) do
-    if Enum.any?(
-         ["icon", "logo"],
-         &Name.core_name?(frame.name, frame.namespace_scope, :atom, &1)
-       ),
+    name = Name.element(frame.name, frame.namespace_scope)
+
+    if name == {@youtube_namespace, "videoId"} or atom_html_field?(frame) or
+         Enum.any?(
+           ["icon", "logo"],
+           &Name.core_name?(frame.name, frame.namespace_scope, :atom, &1)
+         ),
        do: String.trim(frame.text),
        else: ""
   end
 
+  defp atom_html_field?(%{attrs: attrs} = frame) do
+    {namespace, name} = Name.element(frame.name, frame.namespace_scope)
+    type = attrs["type"] || ""
+
+    namespace == @atom_namespace and name in ["content", "summary"] and
+      (String.downcase(type) == "html" or
+         Media.Normalizer.normalize_mime_type(type) == "text/html")
+  end
+
   defp preserve_candidate_raw?(frame) do
-    Enum.any?(
-      ["icon", "logo", "link", "content"],
-      &Name.core_name?(frame.name, frame.namespace_scope, :atom, &1)
-    )
+    Name.element(frame.name, frame.namespace_scope) in [
+      {@xhtml_namespace, "iframe"},
+      {@xhtml_namespace, "video"}
+    ] or
+      Enum.any?(
+        ["icon", "logo", "link", "content", "summary"],
+        &Name.core_name?(frame.name, frame.namespace_scope, :atom, &1)
+      )
   end
 
   defp append_child(frame, value, %{frames: [parent | rest]} = state) do

@@ -32,8 +32,11 @@ root-relative source URL can expand against a long feed base. If the media
 budget is exceeded, collection returns
 `{:error, {:resource_limit, :max_queue_bytes, limit}}`; streaming emits the same
 reason as a terminal error event. This event-size budget is separate from the
-XML input limits above. Media candidates are normalized incrementally against
-the budget; the final serialized-size check remains authoritative.
+XML input limits above. For item video media, duplicate representations are
+deduplicated before media-size accounting. Raw HTML still counts toward XML and
+item limits and remains part of the serialized event. The final serialized-size
+check remains authoritative; media is not truncated and existing resource-limit
+errors are preserved.
 
 ## Application configuration
 
@@ -54,6 +57,28 @@ over built-in defaults. The application value must be a keyword list; malformed
 values are ignored. `:feed_url`, `:previous_etag`, `:previous_checksum`, and
 `:item_filter` are request-specific and cannot be set globally. See
 `FeedReader` for the complete option-default reference.
+
+## HTML iframe extraction
+
+RSS and RDF item descriptions and `content:encoded` fields, and Atom HTML
+`content`/`summary` fields, are parsed with Floki for iframe and HTML5 video
+sources by default. Large HTML fragments can temporarily use additional memory.
+Atom XHTML iframe and video elements are also normalized without Floki. Set
+`:extract_iframes` to `false` to skip Floki parsing and omit media extracted
+from HTML fragments; this also omits Atom XHTML iframe media. Atom XHTML video
+sources remain enabled. The option can be set for one call or globally:
+
+```elixir
+FeedReader.parse_file("path/to/feed.xml", extract_iframes: false)
+```
+
+```elixir
+config :feed_reader, :options,
+  extract_iframes: false
+```
+
+Disabling extraction avoids Floki's temporary HTML tree, but does not change the
+retained description/content or other parsing memory use.
 
 Example for stricter parsing budgets:
 

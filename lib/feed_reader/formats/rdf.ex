@@ -141,18 +141,20 @@ defmodule FeedReader.Formats.RDF do
       item,
       candidate_sequence,
       opts,
-      &normalize_item_media(&1, feed)
+      &normalize_item_media(&1, feed, opts)
     )
   end
 
   defp normalize_item_media(
          %Media.Candidate{name: {@media_rss_namespace, name}} = candidate,
-         feed
+         feed,
+         _opts
        )
-       when name in ["content", "thumbnail"],
+       when name in ["content", "thumbnail", "player"],
        do: Media.Normalizer.normalize_media_rss_candidate(candidate, feed)
 
-  defp normalize_item_media(_candidate, _feed), do: nil
+  defp normalize_item_media(candidate, feed, opts),
+    do: Media.Normalizer.normalize_html_candidate(candidate, feed, opts)
 
   defp text(%{"_text" => value}), do: text(value)
 

@@ -73,7 +73,11 @@ defmodule FeedReader.Formats.RDF.Handler do
           frames: rest
       }
 
-      value = if is_nil(frame.candidate_position), do: element_value(frame)
+      value =
+        if is_nil(frame.candidate_position) or
+             Media.CandidatePath.html_field?({frame.name, frame.namespace_scope}),
+           do: element_value(frame)
+
       close_element(frame, value, state)
     else
       {:error, reason} -> {:stop, %{state | error: reason}}
@@ -160,7 +164,7 @@ defmodule FeedReader.Formats.RDF.Handler do
     )
   end
 
-  defp close_element(%{candidate_position: {_scope, _position}} = frame, _value, state) do
+  defp close_element(%{candidate_position: {_scope, _position}} = frame, value, state) do
     candidate =
       Media.Candidate.finalize(
         Name.element(frame.name, frame.namespace_scope),
@@ -169,7 +173,11 @@ defmodule FeedReader.Formats.RDF.Handler do
         frame.text
       )
 
-    {:ok, CandidateTracker.complete(state, frame.candidate_position, candidate)}
+    state = CandidateTracker.complete(state, frame.candidate_position, candidate)
+
+    if Media.CandidatePath.html_field?({frame.name, frame.namespace_scope}),
+      do: close_element(%{frame | candidate_position: nil}, value, state),
+      else: {:ok, state}
   end
 
   defp close_element(%{owner: :channel}, channel, %{channel: nil} = state) do

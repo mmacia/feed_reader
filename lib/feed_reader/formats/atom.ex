@@ -10,10 +10,13 @@ defmodule FeedReader.Formats.Atom do
     XMLResourceLimits
   }
 
+  alias FeedReader.Media.Video.AtomCandidate, as: AtomVideoCandidate
   alias FeedReader.XML.NamespaceScope
 
   @atom_namespace "http://www.w3.org/2005/Atom"
   @media_rss_namespace "http://search.yahoo.com/mrss/"
+  @youtube_namespace "http://www.youtube.com/xml/schemas/2015"
+  @xhtml_namespace "http://www.w3.org/1999/xhtml"
 
   @impl true
   def matches_prefix?(prefix), do: Regex.match?(~r/<feed\b/is, prefix)
@@ -120,13 +123,15 @@ defmodule FeedReader.Formats.Atom do
       item,
       candidate_sequence,
       opts,
-      &normalize_item_media(&1, feed)
+      &normalize_item_media(&1, feed, raw, opts)
     )
   end
 
   defp normalize_item_media(
          %Media.Candidate{name: {namespace, "link"}, attributes: attributes},
-         feed
+         feed,
+         _raw,
+         _opts
        )
        when namespace in [nil, @atom_namespace] do
     if attributes[{nil, "rel"}] == "enclosure" do
@@ -135,20 +140,53 @@ defmodule FeedReader.Formats.Atom do
   end
 
   defp normalize_item_media(
-         %Media.Candidate{name: {namespace, "content"}, attributes: attributes},
-         feed
+         %Media.Candidate{name: {namespace, name}, attributes: attributes} = candidate,
+         feed,
+         _raw,
+         opts
        )
-       when namespace in [nil, @atom_namespace],
-       do: normalize_external_media(attributes, "src", :content, feed)
+       when namespace in [nil, @atom_namespace] and name in ["content", "summary"] do
+    if name == "content",
+      do:
+        normalize_external_media(attributes, "src", :content, feed) ||
+          Media.Normalizer.normalize_html_candidate(candidate, feed, opts),
+      else: Media.Normalizer.normalize_html_candidate(candidate, feed, opts)
+  end
+
+  defp normalize_item_media(
+         %Media.Candidate{name: {@xhtml_namespace, "iframe"}} = candidate,
+         feed,
+         _raw,
+         opts
+       ),
+       do: Media.Normalizer.normalize_xhtml_iframe_candidate(candidate, feed, opts)
+
+  defp normalize_item_media(
+         %Media.Candidate{name: {@xhtml_namespace, "video"}} = candidate,
+         feed,
+         _raw,
+         _opts
+       ),
+       do: Media.Normalizer.normalize_xhtml_video_candidate(candidate, feed)
 
   defp normalize_item_media(
          %Media.Candidate{name: {@media_rss_namespace, name}} = candidate,
-         feed
+         feed,
+         _raw,
+         _opts
        )
-       when name in ["content", "thumbnail"],
+       when name in ["content", "thumbnail", "player"],
        do: Media.Normalizer.normalize_media_rss_candidate(candidate, feed)
 
-  defp normalize_item_media(_candidate, _feed), do: nil
+  defp normalize_item_media(
+         %Media.Candidate{name: {@youtube_namespace, "videoId"}} = candidate,
+         feed,
+         raw,
+         _opts
+       ),
+       do: AtomVideoCandidate.normalize(candidate, raw["link"], feed)
+
+  defp normalize_item_media(_candidate, _feed, _raw, _opts), do: nil
 
   defp normalize_external_media(attributes, url_attribute, role, feed) do
     with {kind, mime_type} <- normalize_external_media_type(attributes[{nil, "type"}], role),
@@ -162,9 +200,9 @@ defmodule FeedReader.Formats.Atom do
     do: Media.Normalizer.normalize_media_mime_type(mime_type)
 
   defp normalize_external_media_type(mime_type, :content) do
-    case Media.Normalizer.normalize_image_mime_type(mime_type) do
-      nil -> nil
-      normalized -> {:image, normalized}
+    case Media.Normalizer.normalize_media_mime_type(mime_type) do
+      {kind, normalized} when kind in [:image, :video] -> {kind, normalized}
+      _unsupported -> nil
     end
   end
 

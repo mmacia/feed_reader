@@ -33,9 +33,13 @@ defmodule FeedReader.Media.CandidateSequence do
 
   @doc "Returns completed candidate values in their start-position order."
   @spec finalize(t()) :: [term()]
-  def finalize(%__MODULE__{positions: positions, values: values}) do
+  def finalize(sequence), do: Enum.to_list(stream(sequence))
+
+  @doc false
+  @spec stream(t()) :: Enumerable.t()
+  def stream(%__MODULE__{positions: positions, values: values}) do
     positions
     |> Enum.reverse()
-    |> Enum.map(&Map.fetch!(values, &1))
+    |> Stream.map(&Map.fetch!(values, &1))
   end
 end

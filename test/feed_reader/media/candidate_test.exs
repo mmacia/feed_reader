@@ -5,6 +5,7 @@ defmodule FeedReader.Media.CandidateTest do
   alias FeedReader.XML.{ChildAccumulator, Name, NamespaceScope}
 
   @media_rss "http://search.yahoo.com/mrss/"
+  @youtube "http://www.youtube.com/xml/schemas/2015"
 
   test "finalizes nested candidates in start order after the child closes first" do
     sequence = Media.CandidateSequence.new()
@@ -56,6 +57,13 @@ defmodule FeedReader.Media.CandidateTest do
              {"urn:media", "title"} => "Media title",
              {"urn:extension", "title"} => "Extension title"
            }
+  end
+
+  test "retains only validated namespaced YouTube IDs as internal identity" do
+    candidate =
+      Media.Candidate.finalize({@youtube, "videoId"}, %{}, ChildAccumulator.new(), "dQw4w9WgXcQ")
+
+    assert candidate.identity == {:youtube, "dQw4w9WgXcQ"}
   end
 
   test "captures only a direct Media RSS title after namespace rebinding" do

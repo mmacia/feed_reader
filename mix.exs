@@ -66,6 +66,7 @@ defmodule FeedReader.MixProject do
       {:date_time_parser, "~> 1.3.0"},
       {:ex_doc, "~> 0.40.0", only: :dev, runtime: false},
       {:ex_slop, "~> 0.4", only: :dev},
+      {:floki, "~> 0.38.5"},
       {:html_sanitize_ex, "~> 1.5.5"},
       {:plug, "~> 1.0", only: :test},
       {:req, "~> 0.7.5"},

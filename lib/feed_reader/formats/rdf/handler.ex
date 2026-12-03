@@ -127,10 +127,13 @@ defmodule FeedReader.Formats.RDF.Handler do
 
     cond do
       Name.core_name?(name, namespace_scope, :rss, local_name) -> local_name
+      date_field?(local_name) and not is_nil(namespace) -> {namespace, local_name}
       is_nil(namespace) or String.contains?(name, ":") -> name
       true -> {namespace, local_name}
     end
   end
+
+  defp date_field?(name), do: name in ["date", "modified", "created", "published", "updated"]
 
   defp emit_feed_before_item(%{channel: nil, normalized_feed: nil} = state) do
     state |> Map.put(:channel, %{}) |> emit_feed()

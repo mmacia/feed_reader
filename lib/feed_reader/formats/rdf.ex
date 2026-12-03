@@ -2,7 +2,7 @@ defmodule FeedReader.Formats.RDF do
   @moduledoc "RDF Site Summary format detection and normalization."
   @behaviour FeedReader.Format
 
-  alias FeedReader.{Feed, Item, Language, Media, URL, XMLResourceLimits}
+  alias FeedReader.{DateParser, Feed, Item, Language, Media, URL, XMLResourceLimits}
 
   alias FeedReader.XML.NamespaceScope
 
@@ -128,7 +128,7 @@ defmodule FeedReader.Formats.RDF do
        content_summary: description,
        canonical_url: canonical,
        author: text(raw["dc:creator"]),
-       published_at: published_at(text(raw["dc:date"])),
+       published_at: DateParser.published_at(:rdf, raw),
        language: Language.detect([title, content, description])
      }}
   end
@@ -164,19 +164,4 @@ defmodule FeedReader.Formats.RDF do
   defp text(_value), do: nil
   defp clean(nil), do: nil
   defp clean(value), do: value |> HtmlSanitizeEx.strip_tags() |> text()
-
-  defp published_at(nil), do: DateTime.utc_now(:second)
-
-  defp published_at(value) do
-    case DateTime.from_iso8601(value) do
-      {:ok, date, _offset} ->
-        date
-
-      {:error, _reason} ->
-        case DateTimeParser.parse(value, to_utc: true) do
-          {:ok, %DateTime{} = date} -> date
-          _invalid -> DateTime.utc_now(:second)
-        end
-    end
-  end
 end

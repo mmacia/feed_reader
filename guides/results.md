@@ -59,16 +59,124 @@ for consumption and cleanup patterns.
 | `content_full` | Full item content when supplied. |
 | `content_summary` | Summary or description, sometimes falling back to title. |
 | `language` | Language detected from a bounded sample of item text. |
-| `published_at` | Parsed UTC `DateTime` when available. |
+| `published_at` | Parsed UTC `DateTime` when a usable date is present, otherwise `nil`. See [Date parsing](#date-parsing). |
 | `canonical_url` | Item URL; root-relative URLs are resolved against feed URLs. |
 | `media` | Ordered image, audio, and video resources from supported item enclosures, Atom content, Media RSS, and eligible HTML fields. Unsupported declarations and unrecognized players are omitted. |
 | `author` | Normalized author name when available. |
 | `extensions` | Extension metadata keyed by namespace URI when retained by the format handler. |
 
 Fields may be `nil` when the source does not provide a value. Format handlers
-also have format-specific fallback behavior. For example, RDF currently uses
-the current UTC time when its date is missing or invalid, while RSS and Atom
-leave an unparseable date as `nil`.
+also have format-specific fallback behavior for fields other than dates.
+
+## Date parsing
+
+`published_at` is a UTC `DateTime` when a usable date is present, otherwise
+`nil`. It is never a `Time`, a naive value, or a fabricated current time. RSS,
+Atom, and RDF all use the same internal parser.
+
+Missing, blank, placeholder, time-only, and invalid values are skipped. The
+result is `nil` only when no candidate field yields a usable date. Offset-less
+timestamps are assumed UTC. Date-only values use midnight at the supplied
+offset, or midnight UTC when no offset is supplied, then convert to UTC.
+
+### Candidate fields
+
+The first usable candidate wins. Each field's values are tried in document
+order, so an invalid value does not block the next candidate.
+
+| Format | Candidate order |
+| --- | --- |
+| RSS | `pubDate`, `dc:date`, `dcterms:modified`, `dcterms:created`, `a10:published`, `a10:updated` |
+| Atom | `published`, `updated`, `dc:date`, `dcterms:modified`, `dcterms:created` |
+| RDF | `dc:date`, `dcterms:modified`, `dcterms:created`, `pubDate`, `a10:updated` |
+
+Dublin Core, DCTerms, and Atom extension fields are matched by namespace URI,
+not by prefix spelling, so any declared prefix bound to those URIs works. A
+familiar prefix bound to a different URI is ignored. Unbound legacy spellings
+(`dc:*`, `dcterms:*`, `a10:*`) and the core names `pubDate`, `published`, and
+`updated` remain recognized for compatibility. Feed-level dates are not
+inherited by items that have no item date.
+
+### Supported offsets and zones
+
+Offsets may use `Z`, a numeric offset such as `+02:00` or `-0400`, or a bare
+hour such as `+02`, with optional whitespace before the offset. `GMT`, `UTC`,
+and `UT` mean `+00:00` unless followed by a numeric offset, as in `GMT+2`.
+
+These abbreviations use fixed offsets. Ambiguous names use the noted regional
+interpretation.
+
+| Offset | Abbreviations |
+| --- | --- |
+| `-10:00` | `HST` |
+| `-09:00` | `AKST` |
+| `-08:00` | `PST`, `AKDT` |
+| `-07:00` | `MST`, `PDT` |
+| `-06:00` | `CST`, `MDT` |
+| `-05:00` | `EST`, `CDT` |
+| `-04:00` | `EDT`, `AST` |
+| `-03:00` | `ADT` |
+| `+00:00` | `WET` |
+| `+01:00` | `WEST`, `BST`, `CET` |
+| `+02:00` | `CEST`, `EET` |
+| `+03:00` | `EEST`, `MSK` |
+| `+08:00` | `AWST` |
+| `+09:00` | `JST`, `KST` |
+| `+09:30` | `ACST` |
+| `+10:00` | `AEST` |
+| `+10:30` | `ACDT` |
+| `+11:00` | `AEDT` |
+| `+12:00` | `NZST` |
+| `+13:00` | `NZDT` |
+
+`CST` means North American Central Standard Time (`-06:00`), `AST` means
+Atlantic Standard Time (`-04:00`), and `BST` means British Summer Time
+(`+01:00`), regardless of how another region uses the same abbreviation.
+
+### Examples
+
+| Raw value | Result | Explanation |
+| --- | --- | --- |
+| `2026-07-28T00:00:00Z` | `2026-07-28 00:00:00Z` | ISO 8601 with `Z`. |
+| `2026-10-19T08:12:15-04:00` | `2026-10-19 12:12:15Z` | ISO offset converted to UTC. |
+| `2026-10-20T08:12:15,999999-04:00` | `2026-10-20 12:12:15.999999Z` | Comma fraction and offset are preserved. |
+| `Tue, 20 Oct 2026 16:01:40 +0200` | `2026-10-20 14:01:40Z` | RFC-style numeric offset. |
+| `Fri, 20 Oct 06 16:01:40 GMT` | `2006-10-20 16:01:40Z` | Two-digit year uses the fixed policy. |
+| `2026-10-17T17:35:00 +0200` | `2026-10-17 15:35:00Z` | Whitespace before the offset. |
+| `2026-10-19 22:20:14 +0200` | `2026-10-19 20:20:14Z` | A space may separate the date and time. |
+| `2026-10-20T10:00:00+02` | `2026-10-20 08:00:00Z` | Bare-hour offset. |
+| `2026-10-20T10:00:00 GMT+2` | `2026-10-20 08:00:00Z` | `GMT±n` is accepted. |
+| `Tue, 20 Oct 2026 16:01:40 EST` | `2026-10-20 21:01:40Z` | Mapped abbreviation. |
+| `Tue, 20 Oct 2026 16:01:40 CST` | `2026-10-20 22:01:40Z` | Fixed North American `CST`. |
+| `2026-10-20T10:00:00 IST` | `2026-10-20 10:00:00Z` | Unmapped abbreviation; local time assumed UTC. |
+| `2026-10-20T10:00:00 Europe/Berlin` | `2026-10-20 10:00:00Z` | IANA name not resolved; local time assumed UTC. |
+| `2026-10-12T06:25:24` | `2026-10-12 06:25:24Z` | No offset; assumed UTC. |
+| `2015-05-18` | `2015-05-18 00:00:00Z` | Date only; midnight UTC. |
+| `19 Oct, 2026 +0530` | `2026-10-18 18:30:00Z` | Date only with an offset; offset applies to midnight. |
+| `>2026-10-20T13:56:19-04:00` | `2026-10-20 17:56:19Z` | A leading `>` is stripped. |
+| `14:30:00` | `nil` | Time only; no date can be inferred. |
+| `2026-10-20T25:61:00Z` | `nil` | Invalid time is not reduced to a date. |
+| `Tue, 20 Oct 2026 16:01:40 +2460` | `nil` | Invalid offset. |
+| `undefined` / `Invalid Date` | `nil` | Known placeholder, not a parse error. |
+| empty `<pubDate>` | `nil` | Blank value, when no later candidate succeeds. |
+| missing date element | `nil` | No usable date was supplied. |
+| invalid `pubDate`, valid `dc:date` of `2026-10-19 22:20:14` | `2026-10-19 22:20:14Z` | An invalid primary does not block the next field. |
+
+### Special cases
+
+- A leading `>` is removed before parsing. Arbitrary junk recovery beyond the
+  supported forms and timezone policy is not promised.
+- Date-only conversion can move the result to the previous or next UTC day.
+- RFC-style two- and three-digit years use a fixed policy: `00`-`49` mean
+  2000-2049, `50`-`99` mean 1950-1999, and a three-digit year is 1900 plus its
+  value, so `06` is 2006, `49` is 2049, `50` is 1950, and `106` is 2006.
+- Unmapped abbreviations such as `IST` and full IANA names such as
+  `Europe/Berlin` are not resolved. When the local date and time are otherwise
+  parseable, the built-in formats assume UTC regardless of the host's timezone
+  database.
+- The built-in formats always use the lenient defaults. The strict
+  `assume_timezone: :reject` and `assume_time: :reject` options are internal,
+  exist for tests, and are not user configuration.
 
 ## Media values
 

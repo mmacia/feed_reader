@@ -2,6 +2,7 @@ defmodule FeedReader.Formats.Atom do
   @moduledoc "Atom feed detection and normalization."
   @behaviour FeedReader.Format
   alias FeedReader.{
+    DateParser,
     Feed,
     Item,
     Language,
@@ -100,8 +101,6 @@ defmodule FeedReader.Formats.Atom do
 
     author = raw |> Map.get("author") |> author()
 
-    date = text(raw["published"]) || text(raw["updated"])
-
     {:ok,
      %Item{
        uuid: text(raw["id"]) || canonical,
@@ -110,7 +109,7 @@ defmodule FeedReader.Formats.Atom do
        content_summary: summary,
        canonical_url: canonical,
        author: author,
-       published_at: published_at(date),
+       published_at: DateParser.published_at(:atom, raw),
        language: Language.detect([title, content, summary])
      }}
   end
@@ -246,17 +245,4 @@ defmodule FeedReader.Formats.Atom do
   defp clean(nil), do: nil
   defp clean(value), do: value |> HtmlSanitizeEx.strip_tags() |> blank_to_nil()
   defp blank_to_nil(value), do: if(String.trim(value) == "", do: nil, else: String.trim(value))
-  defp published_at(nil), do: nil
-
-  defp published_at(value) do
-    value = String.replace(value, ~r/\s+(?=[+-]\d{2}:?\d{2}$)/, "")
-
-    case DateTime.from_iso8601(value) do
-      {:ok, date, _offset} -> DateTime.shift_zone(date, "Etc/UTC") |> parsed_date()
-      {:error, _reason} -> DateTimeParser.parse(value, to_utc: true) |> parsed_date()
-    end
-  end
-
-  defp parsed_date({:ok, %DateTime{} = date}), do: date
-  defp parsed_date(_result), do: nil
 end

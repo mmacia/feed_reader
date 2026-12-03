@@ -3,7 +3,7 @@ defmodule FeedReader.Formats.RSS do
 
   @behaviour FeedReader.Format
 
-  alias FeedReader.{Feed, Item, Language, URL, XMLResourceLimits}
+  alias FeedReader.{DateParser, Feed, Item, Language, URL, XMLResourceLimits}
   alias FeedReader.Media
   alias FeedReader.XML.NamespaceScope
 
@@ -113,7 +113,7 @@ defmodule FeedReader.Formats.RSS do
        content_summary: summary,
        canonical_url: canonical_url,
        author: value(item, "dc:creator") || value(item, "author"),
-       published_at: published_at(value(item, "pubDate") || value(item, "dc:date")),
+       published_at: DateParser.published_at(:rss, item),
        language: Language.detect([title, content, description])
      }}
   end
@@ -202,50 +202,4 @@ defmodule FeedReader.Formats.RSS do
 
   defp clean_title(nil), do: nil
   defp clean_title(value), do: value |> HtmlSanitizeEx.strip_tags() |> blank_to_nil()
-
-  defp published_at(nil), do: nil
-
-  defp published_at(value) do
-    case DateTimeParser.parse(value, to_utc: true, assume_time: true) do
-      {:ok, %DateTime{} = date} ->
-        date
-
-      {:ok, %NaiveDateTime{} = date} ->
-        case numeric_offset_seconds(value) do
-          {:ok, offset} -> datetime_with_offset(date, offset)
-          :absent -> datetime_with_offset(date, 0)
-          :invalid -> nil
-        end
-
-      _invalid ->
-        nil
-    end
-  end
-
-  defp numeric_offset_seconds(value) do
-    case Regex.run(
-           ~r/(?:\s|T\d{2}:\d{2}:\d{2}(?:\.\d+)?)([+-])(\d{2}):?(\d{2})\s*$/,
-           value
-         ) do
-      [_, sign, hours, minutes] ->
-        hours = String.to_integer(hours)
-        minutes = String.to_integer(minutes)
-
-        if hours <= 23 and minutes <= 59 do
-          seconds = (hours * 60 + minutes) * 60
-          {:ok, if(sign == "-", do: -seconds, else: seconds)}
-        else
-          :invalid
-        end
-
-      _ ->
-        :absent
-    end
-  end
-
-  defp datetime_with_offset(date, offset) do
-    date
-    |> DateTime.from_naive!("Etc/UTC")
-    |> DateTime.add(-offset, :second)
-  end
 end

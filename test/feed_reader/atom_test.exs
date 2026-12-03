@@ -28,40 +28,58 @@ defmodule FeedReader.AtomTest do
     assert_receive {:item, %Item{title: "12345", content_summary: "12345"}}
   end
 
-  test "parses Atom timestamps with explicit UTC offsets" do
+  test "wires entry dates through DateParser" do
     xml = """
-    <feed><entry><title>Published date</title>
-      <published>2026-10-19T08:12:15-04:00</published>
-      <updated>2026-10-19T09:12:15-04:00</updated>
-    </entry><entry><title>Updated fallback</title>
-      <updated>2026-10-19T08:12:15-04:00</updated>
-    </entry></feed>
-    """
-
-    assert {:ok,
-            %{
-              items: [
-                %Item{published_at: ~U[2026-10-19 12:12:15Z]},
-                %Item{published_at: ~U[2026-10-19 12:12:15Z]}
-              ]
-            }} = FeedReader.parse_binary(xml)
-  end
-
-  test "parses UTC dates and offsets separated by whitespace" do
-    xml = """
-    <feed>
-      <entry><title>UTC date</title><published>2026-07-28T00:00:00Z</published></entry>
-      <entry><title>Spaced offset</title><published>2026-10-17T17:35:00 +0200</published></entry>
+    <feed xmlns="http://www.w3.org/2005/Atom" xmlns:dcterms="http://purl.org/dc/terms/">
+      <entry><title>Naive</title><published>2026-10-19T22:20:14</published></entry>
+      <entry><title>Fallback</title><published>not a date</published><updated>2026-10-20T08:12:15Z</updated></entry>
+      <entry><title>Unusable</title><published>not a date</published></entry>
+      <entry><title>Extension</title><dcterms:modified>2026-10-21T08:12:15Z</dcterms:modified></entry>
+      <entry xmlns:dc="http://example.com/not-dc"><title>Wrong binding</title><dc:date>2026-10-22T08:12:15Z</dc:date></entry>
+      <entry><title>Legacy</title><dc:date>2026-10-23T08:12:15Z</dc:date></entry>
     </feed>
     """
 
-    assert {:ok,
-            %{
-              items: [
-                %Item{published_at: ~U[2026-07-28 00:00:00Z]},
-                %Item{published_at: ~U[2026-10-17 15:35:00Z]}
-              ]
-            }} = FeedReader.parse_binary(xml)
+    assert {:ok, %{items: [naive, fallback, unusable, extension, wrong, legacy]}} =
+             FeedReader.parse_binary(xml, format: :atom)
+
+    assert naive.published_at == ~U[2026-10-19 22:20:14Z]
+    assert fallback.published_at == ~U[2026-10-20 08:12:15Z]
+    assert unusable.published_at == nil
+    assert extension.published_at == ~U[2026-10-21 08:12:15Z]
+    assert wrong.published_at == nil
+    assert legacy.published_at == ~U[2026-10-23 08:12:15Z]
+  end
+
+  test "resolves extension date namespaces by URI in document scope" do
+    xml = """
+    <feed xmlns="http://www.w3.org/2005/Atom" xmlns:x="urn:foreign"
+          xmlns:d="http://purl.org/dc/elements/1.1/"
+          xmlns:t="http://purl.org/dc/terms/">
+      <updated>2026-10-01T00:00:00Z</updated>
+      <entry><title>DC</title><d:date>2026-10-20T08:12:15Z</d:date></entry>
+      <entry><title>DCTerms</title><t:created>2026-10-21T08:12:15Z</t:created></entry>
+      <entry><title>Foreign</title><x:date>2026-10-22T08:12:15Z</x:date></entry>
+      <entry><title>Rebound</title><x:date xmlns:x="http://purl.org/dc/elements/1.1/">2026-10-23T08:12:15Z</x:date></entry>
+      <entry><title>Restored</title><x:date>2026-10-24T08:12:15Z</x:date></entry>
+      <entry xmlns:e="http://purl.org/dc/elements/1.1/"><title>Repeated</title><e:date>not a date</e:date><d:date>2026-10-25T08:12:15Z</d:date></entry>
+      <entry><title>Bad offset</title><updated>2026-10-26T08:12:15+99:00</updated><d:date>2026-10-26T09:12:15Z</d:date></entry>
+      <entry><title>Missing</title></entry>
+    </feed>
+    """
+
+    assert {:ok, %{items: items}} = FeedReader.parse_binary(xml, format: :atom)
+
+    assert Enum.map(items, & &1.published_at) == [
+             ~U[2026-10-20 08:12:15Z],
+             ~U[2026-10-21 08:12:15Z],
+             nil,
+             ~U[2026-10-23 08:12:15Z],
+             nil,
+             ~U[2026-10-25 08:12:15Z],
+             ~U[2026-10-26 09:12:15Z],
+             nil
+           ]
   end
 
   test "snapshots and normalizes the feed once for multiple entries" do

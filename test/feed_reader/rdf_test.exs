@@ -34,33 +34,34 @@ defmodule FeedReader.RDFTest do
     assert_receive {:item, %Item{title: "Title only", content_full: nil, content_summary: nil}}
   end
 
-  test "parses RDF dc:date values with non-UTC ISO-8601 offsets" do
+  test "wires item dates through DateParser" do
     xml = """
     <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
              xmlns:dc="http://purl.org/dc/elements/1.1/">
-      <item><title>First</title><dc:date>2026-10-20T21:18:39+09:00</dc:date></item>
-      <item><title>Second</title><dc:date>2026-10-20T22:00:00+09:00</dc:date></item>
+      <channel><title>Feed</title><dc:date>2020-01-01T00:00:00Z</dc:date></channel>
+      <item><title>Offset</title><dc:date>2026-10-20T21:18:39+09:00</dc:date></item>
+      <item><title>Legacy</title><dc:date>Wed, 02 Oct 2002 13:00:00 GMT</dc:date></item>
+      <item xmlns:dcterms="http://purl.org/dc/terms/"><title>Modified</title><dc:date>not a date</dc:date><dcterms:modified>2026-10-21T08:12:15Z</dcterms:modified></item>
+      <item xmlns:dc="http://example.com/not-dc"><title>Wrong binding</title><dc:date>2026-10-22T08:12:15Z</dc:date></item>
+      <item><title>Missing</title></item>
     </rdf:RDF>
     """
 
-    assert {:ok,
-            %{
-              items: [
-                %Item{published_at: ~U[2026-10-20 12:18:39Z]},
-                %Item{published_at: ~U[2026-10-20 13:00:00Z]}
-              ]
-            }} = FeedReader.parse_binary(xml, format: :rdf)
-  end
-
-  test "parses non-ISO RDF dates supported by DateTimeParser" do
-    xml = """
-    <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/">
-      <item><title>Legacy date</title><dc:date>Wed, 02 Oct 2002 13:00:00 GMT</dc:date></item>
-    </rdf:RDF>
-    """
-
-    assert {:ok, %{items: [%Item{published_at: ~U[2002-10-02 13:00:00Z]}]}} =
+    assert {:ok, %{items: [offset, legacy, modified, wrong, missing]}} =
              FeedReader.parse_binary(xml, format: :rdf)
+
+    assert offset.published_at == ~U[2026-10-20 12:18:39Z]
+    assert legacy.published_at == ~U[2002-10-02 13:00:00Z]
+    assert modified.published_at == ~U[2026-10-21 08:12:15Z]
+    assert wrong.published_at == nil
+    assert missing.published_at == nil
+
+    unbound = """
+    <rdf:RDF><item><title>Unbound</title><dc:date>2026-10-23T08:12:15Z</dc:date></item></rdf:RDF>
+    """
+
+    assert {:ok, %{items: [%Item{published_at: ~U[2026-10-23 08:12:15Z]}]}} =
+             FeedReader.parse_binary(unbound, format: :rdf)
   end
 
   test "preserves scalar and repeated child shapes in RDF channel data" do
@@ -119,6 +120,40 @@ defmodule FeedReader.RDFTest do
     assert_receive {:item, %Item{title: "Real item", canonical_url: "/story"}}
     refute_receive {:feed, _}
     refute_receive {:item, _}
+  end
+
+  test "resolves date namespaces by URI in document scope" do
+    xml = """
+    <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:x="urn:foreign"
+             xmlns:d="http://purl.org/dc/elements/1.1/"
+             xmlns:t="http://purl.org/dc/terms/"
+             xmlns:a="http://www.w3.org/2005/Atom">
+      <channel><title>Feed</title><d:date>2020-01-01T00:00:00Z</d:date></channel>
+      <item><title>DC</title><d:date>2026-10-20T08:12:15Z</d:date></item>
+      <item><title>DCTerms</title><t:created>2026-10-21T08:12:15Z</t:created></item>
+      <item><title>Atom</title><a:updated>2026-10-22T08:12:15Z</a:updated></item>
+      <item><title>Foreign</title><x:date>2026-10-23T08:12:15Z</x:date></item>
+      <item><title>Rebound</title><x:date xmlns:x="http://purl.org/dc/elements/1.1/">2026-10-24T08:12:15Z</x:date></item>
+      <item><title>Restored</title><x:date>2026-10-25T08:12:15Z</x:date></item>
+      <item xmlns:e="http://purl.org/dc/elements/1.1/"><title>Repeated</title><e:date>not a date</e:date><d:date>2026-10-26T08:12:15Z</d:date></item>
+      <item><title>Bad offset</title><d:date>2026-10-27T08:12:15+99:00</d:date><t:modified>2026-10-27T09:12:15Z</t:modified></item>
+      <item><title>Missing</title></item>
+    </rdf:RDF>
+    """
+
+    assert {:ok, %{items: items}} = FeedReader.parse_binary(xml, format: :rdf)
+
+    assert Enum.map(items, & &1.published_at) == [
+             ~U[2026-10-20 08:12:15Z],
+             ~U[2026-10-21 08:12:15Z],
+             ~U[2026-10-22 08:12:15Z],
+             nil,
+             ~U[2026-10-24 08:12:15Z],
+             nil,
+             ~U[2026-10-26 08:12:15Z],
+             ~U[2026-10-27 09:12:15Z],
+             nil
+           ]
   end
 
   test "collects scoped RDF media candidates in encounter order" do
@@ -522,13 +557,8 @@ defmodule FeedReader.RDFTest do
   end
 
   test "normalizes blank titles, invalid dates, and empty language input" do
-    before = DateTime.utc_now(:second)
-
-    assert {:ok,
-            %Item{title: nil, content_summary: nil, published_at: published_at, language: :en}} =
+    assert {:ok, %Item{title: nil, content_summary: nil, published_at: nil, language: :en}} =
              RDF.normalize_item(%{"title" => "  ", "dc:date" => "not a date"}, %Feed{}, [])
-
-    assert DateTime.compare(published_at, before) in [:eq, :gt]
   end
 
   test "stops on SAX accounting errors and rejects orphan events" do

@@ -18,27 +18,6 @@ defmodule FeedReader.RSSTest do
     assert {:halt, _, _} = parse("<rss version='2.0'><channel/></rss>", sink)
   end
 
-  test "parses RSS pubDate values with numeric timezone offsets" do
-    xml = """
-    <rss version="2.0"><channel>
-      <item><title>Positive offset</title><pubDate>Tue, 20 Oct 2026 16:01:40 +0200</pubDate></item>
-      <item><title>Negative offset</title><pubDate>Tue, 20 Oct 2026 16:01:40 -0430</pubDate></item>
-      <item><title>UTC offset</title><pubDate>Tue, 20 Oct 2026 16:01:40 +0000</pubDate></item>
-      <item><title>Date only</title><pubDate>19 Oct, 2026 +0530</pubDate></item>
-    </channel></rss>
-    """
-
-    assert {:ok,
-            %{
-              items: [
-                %Item{published_at: ~U[2026-10-20 14:01:40Z]},
-                %Item{published_at: ~U[2026-10-20 20:31:40Z]},
-                %Item{published_at: ~U[2026-10-20 16:01:40Z]},
-                %Item{published_at: ~U[2026-10-18 18:30:00Z]}
-              ]
-            }} = FeedReader.parse_binary(xml, format: :rss)
-  end
-
   test "uses an item's GMT pubDate rather than the channel pubDate" do
     xml = """
     <rss version="2.0"><channel>
@@ -55,27 +34,28 @@ defmodule FeedReader.RSSTest do
              FeedReader.parse_binary(xml, format: :rss)
   end
 
-  test "assumes UTC for timezone-less RSS dates and rejects invalid offsets" do
+  test "collects item dates by namespace and ignores wrong bindings" do
     xml = """
-    <rss version="2.0"><channel>
-      <item><title>No offset</title><pubDate>Tue, 20 Oct 2026 16:01:40</pubDate></item>
-      <item><title>Invalid offset</title><pubDate>Tue, 20 Oct 2026 16:01:40 +2460</pubDate></item>
+    <rss version="2.0" xmlns:dcterms="http://purl.org/dc/terms/"><channel>
+      <pubDate>Mon, 01 Jan 2024 00:00:00 GMT</pubDate>
+      <item><title>Bound</title><dcterms:modified>2026-10-20T08:12:15Z</dcterms:modified></item>
+      <item xmlns:dc="http://example.com/not-dc"><title>Wrong</title><dc:date>2026-10-20T09:12:15Z</dc:date></item>
+      <item><title>Missing</title></item>
     </channel></rss>
     """
 
-    assert {:ok,
-            %{
-              items: [
-                %Item{published_at: ~U[2026-10-20 16:01:40Z]},
-                %Item{published_at: nil}
-              ]
-            }} = FeedReader.parse_binary(xml, format: :rss)
+    assert {:ok, %{items: [bound, wrong, missing]}} =
+             FeedReader.parse_binary(xml, format: :rss)
+
+    assert bound.published_at == ~U[2026-10-20 08:12:15Z]
+    assert wrong.published_at == nil
+    assert missing.published_at == nil
   end
 
-  test "parses timezone-less ISO-style RSS dates as UTC" do
+  test "keeps an unbound legacy dc:date item date compatible" do
     xml = """
     <rss version="2.0"><channel>
-      <item><title>Story</title><pubDate>2026-10-19 22:20:14</pubDate></item>
+      <item><title>Story</title><dc:date>2026-10-19 22:20:14</dc:date></item>
     </channel></rss>
     """
 
@@ -83,15 +63,38 @@ defmodule FeedReader.RSSTest do
              FeedReader.parse_binary(xml, format: :rss)
   end
 
-  test "falls back to the Dublin Core date when pubDate is blank" do
+  test "resolves date namespaces by URI in document scope" do
     xml = """
-    <rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel>
-      <item><title>Story</title><pubDate> </pubDate><dc:date>2026-10-19 22:20:14</dc:date></item>
+    <rss version="2.0" xmlns:x="urn:foreign"
+         xmlns:d="http://purl.org/dc/elements/1.1/"
+         xmlns:t="http://purl.org/dc/terms/"
+         xmlns:a="http://www.w3.org/2005/Atom"><channel>
+      <pubDate>Mon, 01 Jan 2024 00:00:00 GMT</pubDate>
+      <item><title>DC</title><d:date>2026-10-20T08:12:15Z</d:date></item>
+      <item><title>DCTerms</title><t:modified>2026-10-21T08:12:15Z</t:modified></item>
+      <item><title>Atom</title><a:updated>2026-10-22T08:12:15Z</a:updated></item>
+      <item><title>Foreign</title><x:date>2026-10-23T08:12:15Z</x:date></item>
+      <item><title>Rebound</title><x:date xmlns:x="http://purl.org/dc/elements/1.1/">2026-10-24T08:12:15Z</x:date></item>
+      <item><title>Restored</title><x:date>2026-10-25T08:12:15Z</x:date></item>
+      <item xmlns:e="http://purl.org/dc/elements/1.1/"><title>Repeated</title><e:date>not a date</e:date><d:date>2026-10-26T08:12:15Z</d:date></item>
+      <item><title>Bad offset</title><pubDate>2026-10-27T08:12:15+99:00</pubDate><d:date>2026-10-27T09:12:15Z</d:date></item>
+      <item><title>Missing</title></item>
     </channel></rss>
     """
 
-    assert {:ok, %{items: [%Item{published_at: ~U[2026-10-19 22:20:14Z]}]}} =
-             FeedReader.parse_binary(xml, format: :rss)
+    assert {:ok, %{items: items}} = FeedReader.parse_binary(xml, format: :rss)
+
+    assert Enum.map(items, & &1.published_at) == [
+             ~U[2026-10-20 08:12:15Z],
+             ~U[2026-10-21 08:12:15Z],
+             ~U[2026-10-22 08:12:15Z],
+             nil,
+             ~U[2026-10-24 08:12:15Z],
+             nil,
+             ~U[2026-10-26 08:12:15Z],
+             ~U[2026-10-27 09:12:15Z],
+             nil
+           ]
   end
 
   test "snapshots and normalizes the feed once for multiple items" do

@@ -19,7 +19,7 @@ Add FeedReader to your Mix project's dependencies:
 ```elixir
 defp deps do
   [
-    {:feed_reader, "~> 0.6.0"}
+    {:feed_reader, "~> 0.7.0"}
   ]
 end
 ```

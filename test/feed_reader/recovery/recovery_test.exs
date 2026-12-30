@@ -2,6 +2,7 @@ defmodule FeedReader.RecoveryTest do
   use ExUnit.Case, async: true
 
   alias FeedReader.Recovery
+  alias FeedReader.TestSupport.RecoveryChunks
 
   describe "declared_encoding/1" do
     test "defaults to UTF-8 when no declaration is present" do
@@ -48,6 +49,23 @@ defmodule FeedReader.RecoveryTest do
 
     assert normalize(chunks, :utf8) ==
              "<root><![CDATA[A & B]]><!-- C & D -->E &amp; F</root>"
+  end
+
+  test "normalizes all recovery stages independently of chunk boundaries" do
+    xml =
+      <<0xEF, 0xBB, 0xBF>> <>
+        ~s( \n<?xml version="1.0" encoding="ISO-8859-1"?>) <>
+        ~s(<root><!-- A & B --><![CDATA[C & D]]><item title="A "quoted"">caf) <>
+        <<0xE9>> <>
+        " &amp; E & F</item></root>"
+
+    expected =
+      ~s(<?xml version="1.0" encoding="UTF-8"?><root><!-- A & B --><![CDATA[C & D]]><item title="A &quot;quoted&quot;">café &amp; E &amp; F</item></root>)
+
+    assert RecoveryChunks.assert_chunk_independent(
+             fn chunks -> Recovery.normalize(chunks, :latin1) end,
+             xml
+           ) == expected
   end
 
   defp normalize(chunks, encoding), do: chunks |> Recovery.normalize(encoding) |> Enum.join()

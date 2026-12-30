@@ -2,9 +2,20 @@ defmodule FeedReader.Recovery.PrefixTest do
   use ExUnit.Case, async: true
 
   alias FeedReader.Recovery.Prefix
+  alias FeedReader.TestSupport.RecoveryChunks
 
   test "removes a BOM and leading XML whitespace" do
     assert normalize([<<0xEF, 0xBB, 0xBF, 13, 10, 9, 32>>, "<rss/>"]) == "<rss/>"
+  end
+
+  test "normalizes a BOM and leading whitespace independently of chunk boundaries" do
+    bom = <<0xEF, 0xBB, 0xBF>>
+
+    assert RecoveryChunks.assert_chunk_independent(&Prefix.normalize/1, bom <> " \r\n\t<rss/>") ==
+             "<rss/>"
+
+    assert RecoveryChunks.assert_chunk_independent(&Prefix.normalize/1, " " <> bom <> "<rss/>") ==
+             bom <> "<rss/>"
   end
 
   test "removes a BOM split across chunks" do

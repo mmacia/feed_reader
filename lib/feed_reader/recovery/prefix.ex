@@ -8,21 +8,26 @@ defmodule FeedReader.Recovery.Prefix do
   bytes across chunks, so it is safe for arbitrarily small stream chunks.
   """
 
-  def normalize(input) do
-    Stream.transform(input, fn -> {:leading, <<>>} end, &normalize_chunk/2, &flush/1)
+  def normalize(input, _opts \\ []) do
+    Stream.transform(input, fn -> {:leading, <<>>, true} end, &normalize_chunk/2, &flush/1)
   end
 
-  defp normalize_chunk(chunk, {:leading, prefix}) do
+  defp normalize_chunk(chunk, {:leading, prefix, at_start?}) do
     data = prefix <> chunk
 
-    if bom_prefix?(data) do
-      {[], {:leading, data}}
+    if at_start? and bom_prefix?(data) do
+      {[], {:leading, data, true}}
     else
       output =
-        if starts_with_bom?(data), do: binary_part(data, 3, byte_size(data) - 3), else: data
+        if at_start? and starts_with_bom?(data),
+          do: binary_part(data, 3, byte_size(data) - 3),
+          else: data
 
       output = trim_whitespace(output)
-      if output == <<>>, do: {[], {:leading, <<>>}}, else: {[output], :ready}
+
+      if output == <<>>,
+        do: {[], {:leading, <<>>, at_start? and data == <<>>}},
+        else: {[output], :ready}
     end
   end
 
@@ -39,7 +44,7 @@ defmodule FeedReader.Recovery.Prefix do
     do: trim_whitespace(rest)
 
   defp trim_whitespace(data), do: data
-  defp flush({:leading, <<>>}), do: []
-  defp flush({:leading, prefix}), do: [prefix]
+  defp flush({:leading, <<>>, _at_start?}), do: []
+  defp flush({:leading, prefix, _at_start?}), do: [prefix]
   defp flush(:ready), do: []
 end

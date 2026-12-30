@@ -2,6 +2,7 @@ defmodule FeedReader.Recovery.EntitiesTest do
   use ExUnit.Case, async: true
 
   alias FeedReader.Recovery.Entities
+  alias FeedReader.TestSupport.RecoveryChunks
 
   test "preserves valid named and numeric entities" do
     xml = "&amp; &lt; &gt; &quot; &apos; &#169; &#x1F600;"
@@ -34,6 +35,13 @@ defmodule FeedReader.Recovery.EntitiesTest do
     chunks = ["<![CDATA[A & B]", "]><!-- C & D -", "->E & F"]
 
     assert normalize(chunks) == "<![CDATA[A & B]]><!-- C & D -->E &amp; F"
+  end
+
+  test "preserves entities, comments, and CDATA independently of chunk boundaries" do
+    xml = ~s(<root><!-- C & D --><![CDATA[A & B]]>E & F &amp; &#169;</root>)
+    expected = ~s(<root><!-- C & D --><![CDATA[A & B]]>E &amp; F &amp; &#169;</root>)
+
+    assert RecoveryChunks.assert_chunk_independent(&Entities.normalize/1, xml) == expected
   end
 
   defp normalize(chunks), do: chunks |> Entities.normalize() |> Enum.join()

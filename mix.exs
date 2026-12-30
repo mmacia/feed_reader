@@ -42,7 +42,8 @@ defmodule FeedReader.MixProject do
         "guides/resource-limits.md",
         "guides/results.md",
         "guides/customization.md",
-        "guides/xml-recovery.md"
+        "guides/xml-recovery.md",
+        "guides/opml.md"
       ],
       groups_for_extras: [
         Guides: [
@@ -51,7 +52,8 @@ defmodule FeedReader.MixProject do
           "guides/resource-limits.md",
           "guides/results.md",
           "guides/customization.md",
-          "guides/xml-recovery.md"
+          "guides/xml-recovery.md",
+          "guides/opml.md"
         ]
       ]
     ]

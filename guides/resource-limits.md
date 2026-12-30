@@ -20,6 +20,11 @@ accept non-negative integers unless noted.
 | `:max_feed_metadata_bytes` | 1 MiB | Retained feed metadata. |
 | `:max_item_bytes` | 4 MiB | Retained content for the current item. |
 | `:max_queue_bytes` | Defaults to `:max_item_bytes` | Serialized size of one pending event. |
+| `:max_recovery_buffer_bytes` | Unset (unlimited) | Pending incomplete markup buffered by streaming recovery. |
+
+`:max_recovery_buffer_bytes` bounds pending declarations, entities, tags,
+comments, and CDATA retained by recovery. Zero is valid; omitting the option
+retains unlimited feed recovery behavior.
 
 Zero is a valid limit for the non-negative resource budgets. A zero-byte
 metadata or item budget, for example, rejects retained data in that scope.

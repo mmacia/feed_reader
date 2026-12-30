@@ -13,13 +13,22 @@ defmodule FeedReader.Recovery.Encoding do
   def transcode(input, :latin1),
     do: Stream.map(input, &:unicode.characters_to_binary(&1, :latin1, :utf8))
 
-  def normalize_declaration(input, :utf8), do: input
+  def normalize_declaration(input, encoding, opts \\ [])
 
-  def normalize_declaration(input, encoding) when encoding in [:latin1, :ascii] do
-    Stream.transform(input, fn -> {:prolog, <<>>} end, &rewrite_chunk/2, &flush/1)
+  def normalize_declaration(input, :utf8, _opts), do: input
+
+  def normalize_declaration(input, encoding, opts) when encoding in [:latin1, :ascii] do
+    limit = FeedReader.Recovery.buffer_limit(opts)
+
+    Stream.transform(
+      input,
+      fn -> {:prolog, <<>>} end,
+      fn chunk, state -> rewrite_chunk(chunk, state, limit) end,
+      &flush/1
+    )
   end
 
-  defp rewrite_chunk(chunk, {:prolog, prefix}) do
+  defp rewrite_chunk(chunk, {:prolog, prefix}, limit) do
     data = prefix <> chunk
 
     case :binary.match(data, "?>") do
@@ -28,11 +37,12 @@ defmodule FeedReader.Recovery.Encoding do
         {[rewrite(declaration) <> rest], :ready}
 
       :nomatch ->
+        FeedReader.Recovery.check_buffer!(byte_size(data), limit)
         {[], {:prolog, data}}
     end
   end
 
-  defp rewrite_chunk(chunk, :ready), do: {[chunk], :ready}
+  defp rewrite_chunk(chunk, :ready, _limit), do: {[chunk], :ready}
 
   defp rewrite(declaration),
     do:

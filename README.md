@@ -36,6 +36,10 @@ result.feed.title
 Enum.map(result.items, & &1.title)
 ```
 
+OPML subscription lists use a separate API: `FeedReader.OPML.parse_file/2`,
+`parse_binary/2`, `parse_stream/2`, `stream_file/2`, `stream/2`, and
+`fetch_and_parse/2`; see the [OPML parsing guide](guides/opml.md).
+
 For a remote URL, `fetch_and_parse/2` downloads and collects the feed. You can
 set `:max_items` to stop parsing after a given number of accepted items; when
 that happens, `result.item_limit_reached?` is `true`. The complete response is
@@ -144,6 +148,8 @@ Local sessions read caller-owned files and never remove them.
 - [Customization](guides/customization.md) — format detection, custom formats,
   transports, and HTTP behavior.
 - [XML recovery](guides/xml-recovery.md) — supported repairs and their limits.
+- [OPML parsing](guides/opml.md) — validation, collection, streaming, remote
+  sessions, and ownership.
 
 See the `FeedReader` module documentation for the complete API and option
 reference.

@@ -10,12 +10,20 @@ defmodule FeedReader.Recovery.Entities do
   """
 
   @doc "Escapes invalid entity references while preserving CDATA and comments."
-  def normalize(input) do
-    Stream.transform(input, fn -> {:normal, <<>>} end, &normalize_chunk/2, &flush/1)
+  def normalize(input, opts \\ []) do
+    limit = FeedReader.Recovery.buffer_limit(opts)
+
+    Stream.transform(
+      input,
+      fn -> {:normal, <<>>} end,
+      fn chunk, state -> normalize_chunk(chunk, state, limit) end,
+      &flush/1
+    )
   end
 
-  defp normalize_chunk(chunk, {mode, pending}) do
+  defp normalize_chunk(chunk, {mode, pending}, limit) do
     {output, mode, pending} = scan(pending <> chunk, mode, [])
+    FeedReader.Recovery.check_buffer!(byte_size(pending), limit)
     emit(output, {mode, pending})
   end
 

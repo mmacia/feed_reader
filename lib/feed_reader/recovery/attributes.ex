@@ -9,12 +9,15 @@ defmodule FeedReader.Recovery.Attributes do
   """
 
   @doc "Repairs literal quotes in streamed XML attributes."
-  def normalize(input) do
+  def normalize(input, opts \\ []) do
+    limit = FeedReader.Recovery.buffer_limit(opts)
+
     Stream.transform(
       input,
       fn -> <<>> end,
       fn chunk, pending ->
         {output, pending} = scan(pending <> chunk, [])
+        FeedReader.Recovery.check_buffer!(byte_size(pending), limit)
         {if(output == [], do: [], else: [IO.iodata_to_binary(Enum.reverse(output))]), pending}
       end,
       fn

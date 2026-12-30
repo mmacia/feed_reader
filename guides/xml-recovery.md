@@ -36,6 +36,11 @@ For example, a BOM split into separate one-byte chunks is handled the same as
 one delivered in a single chunk. Changing `:chunk_size` does not change the
 intended recovery result.
 
+By default recovery buffers incomplete markup without a byte limit. Set
+`:max_recovery_buffer_bytes` to reject pending declarations, entities, tags,
+comments, or CDATA with `{:resource_limit, :max_recovery_buffer_bytes, limit}`;
+zero rejects any pending bytes and omitting the option keeps unlimited behavior.
+
 ## Known boundaries
 
 The encoding detector recognizes only the supported declarations; other

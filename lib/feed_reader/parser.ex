@@ -1,18 +1,17 @@
 defmodule FeedReader.Parser do
   @moduledoc "One-pass local feed parsing used by `FeedReader.stream_file/2`."
 
-  alias FeedReader.{FormatRegistry, Options, Recovery, Session}
+  alias FeedReader.{FormatRegistry, Recovery, Session}
+  alias FeedReader.XML.Runner
 
   @default_chunk_size 65_536
 
   @doc "Creates a session that lazily parses a caller-owned XML file once."
   @spec stream_file(Path.t(), keyword()) :: {:ok, Session.t()} | {:error, term()}
   def stream_file(path, opts) when is_binary(path) do
-    chunk_size = Keyword.get(opts, :chunk_size, @default_chunk_size)
-
     with :ok <- file_exists(path),
          {:ok, format, input} <- detected_input(path, opts) do
-      events = event_stream(input, format, opts, chunk_size)
+      events = event_stream(input, format, opts)
       {:ok, %Session{events: events, fetch: nil}}
     end
   end
@@ -45,7 +44,7 @@ defmodule FeedReader.Parser do
 
       format ->
         input = File.stream!(path, Keyword.get(opts, :chunk_size, @default_chunk_size), [:raw])
-        {:ok, format, Recovery.normalize(input, Recovery.declared_encoding(prefix))}
+        {:ok, format, Recovery.normalize(input, Recovery.declared_encoding(prefix), opts)}
     end
   end
 
@@ -64,105 +63,13 @@ defmodule FeedReader.Parser do
 
   defp format_module(_format, _opts), do: nil
 
-  defp event_stream(input, format, opts, chunk_size) do
+  defp event_stream(input, format, opts) do
+    state_fun = fn sink -> format.new_parser_state(sink, opts) end
+
     Stream.resource(
-      fn -> start_parser(input, format, opts, chunk_size) end,
-      &next_event/1,
-      &stop_parser/1
+      fn -> Runner.start(input, format.handler(), state_fun, &Runner.classify/1, opts) end,
+      &Runner.next_event/1,
+      &Runner.stop_parser/1
     )
   end
-
-  defp start_parser(input, format, opts, chunk_size) do
-    parent = self()
-    reference = make_ref()
-    max_queue_bytes = Options.queue_limit(opts)
-
-    {pid, monitor} =
-      spawn_monitor(fn ->
-        owner_monitor = Process.monitor(parent)
-        sink = event_sink(parent, reference, owner_monitor, max_queue_bytes)
-        state = format.new_parser_state(sink, opts)
-
-        result =
-          Saxy.parse_stream(input, format.handler(), state, character_data_max_length: chunk_size)
-
-        send(parent, {reference, parser_message(format, result)})
-      end)
-
-    %{reference: reference, pid: pid, monitor: monitor, done?: false}
-  end
-
-  defp next_event(%{done?: true} = state), do: {:halt, state}
-
-  defp next_event(state) do
-    send(state.pid, {state.reference, :demand})
-
-    receive do
-      {reference, {:event, event}} when reference == state.reference ->
-        state = if match?({:error, _reason}, event), do: %{state | done?: true}, else: state
-        {[event], state}
-
-      {reference, :done} when reference == state.reference ->
-        {:halt, %{state | done?: true}}
-
-      {:DOWN, monitor, :process, _pid, reason} when monitor == state.monitor ->
-        if reason == :normal do
-          {:halt, %{state | done?: true}}
-        else
-          {[{:error, reason}], %{state | done?: true}}
-        end
-    end
-  end
-
-  defp stop_parser(%{pid: pid, monitor: monitor}) do
-    if Process.alive?(pid), do: Process.exit(pid, :kill)
-    Process.demonitor(monitor, [:flush])
-    :ok
-  end
-
-  defp event_sink(parent, reference, owner_monitor, max_queue_bytes) do
-    fn event ->
-      await_demand(parent, reference, owner_monitor)
-
-      if byte_size(:erlang.term_to_binary(event)) > max_queue_bytes do
-        send(
-          parent,
-          {reference, {:event, {:error, {:resource_limit, :max_queue_bytes, max_queue_bytes}}}}
-        )
-
-        exit(:normal)
-      else
-        send(parent, {reference, {:event, event}})
-      end
-    end
-  end
-
-  defp await_demand(parent, reference, owner_monitor) do
-    receive do
-      {^reference, :demand} -> :ok
-      {:DOWN, ^owner_monitor, :process, ^parent, _reason} -> exit(:normal)
-    end
-  end
-
-  defp handler_limit_error(format, %{error: {:resource_limit, _key, _limit} = reason})
-       when format in [FeedReader.Formats.RSS, FeedReader.Formats.Atom, FeedReader.Formats.RDF],
-       do: reason
-
-  defp handler_limit_error(_format, _state), do: nil
-
-  defp parser_message(format, {:ok, state}) do
-    case handler_limit_error(format, state) do
-      nil -> :done
-      reason -> {:event, {:error, reason}}
-    end
-  end
-
-  defp parser_message(_format, {:error, reason}), do: {:event, {:error, reason}}
-
-  defp parser_message(_format, {:halt, state, _rest})
-       when is_map(state) and state.root_closed,
-       do: :done
-
-  defp parser_message(format, {:halt, state, _rest}),
-    do: {:event, {:error, handler_limit_error(format, state) || :parser_halted}}
 end

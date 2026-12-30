@@ -3,6 +3,7 @@ defmodule FeedReader.Recovery.EncodingTest do
 
   alias FeedReader.Recovery
   alias FeedReader.Recovery.Encoding
+  alias FeedReader.TestSupport.RecoveryChunks
 
   test "passes UTF-8 input through unchanged" do
     chunks = ["<title>", "café", "</title>"]
@@ -46,5 +47,19 @@ defmodule FeedReader.Recovery.EncodingTest do
 
   test "recognizes US-ASCII declarations" do
     assert Recovery.declared_encoding("<?xml encoding=\"us-ascii\"?>") == :ascii
+  end
+
+  test "transcodes and rewrites declarations independently of chunk boundaries" do
+    xml = "<?xml version='1.0' encoding='ISO-8859-1'?><root>caf" <> <<0xE9>> <> "</root>"
+    expected = "<?xml version='1.0' encoding='UTF-8'?><root>café</root>"
+
+    assert RecoveryChunks.assert_chunk_independent(
+             fn chunks ->
+               chunks
+               |> Encoding.transcode(:latin1)
+               |> Encoding.normalize_declaration(:latin1)
+             end,
+             xml
+           ) == expected
   end
 end

@@ -3,7 +3,7 @@ defmodule FeedReader.Options do
 
   alias FeedReader.XMLResourceLimits
 
-  @call_only_options [:feed_url, :previous_etag, :previous_checksum, :item_filter, :replayable]
+  @call_only [:feed_url, :previous_etag, :previous_checksum, :item_filter, :replayable]
 
   @doc "Merges application defaults with call options; malformed application config is ignored."
   @spec resolve(keyword()) :: keyword()
@@ -11,7 +11,7 @@ defmodule FeedReader.Options do
     configured = Application.get_env(:feed_reader, :options, [])
 
     configured =
-      if Keyword.keyword?(configured), do: Keyword.drop(configured, @call_only_options), else: []
+      if Keyword.keyword?(configured), do: Keyword.drop(configured, @call_only), else: []
 
     Keyword.merge(configured, opts)
   end
